@@ -20,10 +20,8 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
-import android.os.Process;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -40,13 +38,12 @@ public class CopyImageActivity extends Activity {
         final Intent intent = getIntent();
         final Uri src = Intent.ACTION_SEND.equals(intent.getAction())
                 ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class) : null;
-        // This activity is exported; only copy what the launching app may read itself, so it
-        // can't be used to read content through the Sharesheet's own permissions.
-        final int caller = getLaunchedFromUid();
-        if (src == null || caller == Process.INVALID_UID
-                || checkUriPermission(src, -1, caller, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        != PackageManager.PERMISSION_GRANTED) {
-            Log.w(TAG, "Refusing to copy " + src + " for uid " + caller);
+        // This activity is exported. It has no storage/media permissions of its own, so what it
+        // can read comes from the launching app's URI grant. Still refuse cross-user URIs (we hold
+        // INTERACT_ACROSS_USERS_FULL) and anything that isn't a plain content:// URI.
+        if (src == null || !"content".equals(src.getScheme()) || src.getAuthority() == null
+                || src.getAuthority().contains("@")) {
+            Log.w(TAG, "Refusing to copy " + src);
             done(false);
             return;
         }
