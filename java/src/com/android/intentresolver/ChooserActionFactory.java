@@ -34,7 +34,6 @@ import android.service.chooser.ChooserAction;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
-import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 
@@ -110,11 +109,9 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
     @Nullable private final ShareResultSender mShareResultSender;
     private final Consumer</* @Nullable */ Integer> mFinishCallback;
     private final EventLog mLog;
-    // Image shared with ACTION_SEND, offered as a "Copy image" action (null when not applicable).
-    @Nullable private Uri mImageToCopy;
-    @Nullable private String mImageToCopyType;
-    @Nullable private ClipboardManager mClipboardManager;
-    @Nullable private String mReferrerPackageName;
+    // "Copy image" target for a single shared image (null when not applicable).
+    @Nullable private TargetInfo mCopyImageTarget;
+    @Nullable private ActionActivityStarter mActivityStarter;
 
     /**
      * @param context
@@ -161,10 +158,8 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
                 log,
                 shareResultSender,
                 finishCallback);
-        mClipboardManager = clipboardManager;
-        mReferrerPackageName = referrerPackageName;
-        mImageToCopy = extractImageToCopy(targetIntent);
-        mImageToCopyType = targetIntent == null ? null : targetIntent.getType();
+        mCopyImageTarget = getCopyImageTarget(context, targetIntent);
+        mActivityStarter = activityStarter;
     }
 
     @VisibleForTesting
@@ -218,7 +213,7 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
     @Override
     public List<ActionRow.Action> createCustomActions() {
         List<ActionRow.Action> actions = new ArrayList<>();
-        if (mImageToCopy != null && mClipboardManager != null) {
+        if (mCopyImageTarget != null && mActivityStarter != null) {
             actions.add(createCopyImageAction());
         }
         for (int i = 0; i < mCustomActions.size(); i++) {
@@ -276,60 +271,54 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
         };
     }
 
+    /**
+     * Builds a target for {@link CopyImageActivity}. It is started as the sharing app (like any
+     * other share target) because only the target receives the sender's URI grant; the
+     * Sharesheet itself usually can't read the image.
+     */
     @Nullable
-    private static Uri extractImageToCopy(Intent targetIntent) {
-        if (targetIntent == null || !Intent.ACTION_SEND.equals(targetIntent.getAction())) {
+    private static TargetInfo getCopyImageTarget(Context context, Intent originalIntent) {
+        if (originalIntent == null || !Intent.ACTION_SEND.equals(originalIntent.getAction())) {
             return null;
         }
-        String type = targetIntent.getType();
+        String type = originalIntent.getType();
         if (type == null || !type.startsWith("image/")) {
             return null;
         }
         try {
-            return targetIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+            if (originalIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class) == null) {
+                return null;
+            }
         } catch (Throwable t) {
             Log.e(TAG, "Failed to read shared image", t);
             return null;
         }
+        final Intent resolveIntent = new Intent(originalIntent);
+        resolveIntent.setFlags(originalIntent.getFlags() & URI_PERMISSION_INTENT_FLAGS);
+        resolveIntent.setComponent(new ComponentName(context, CopyImageActivity.class));
+        // Not a real share target: keeps ChooserActivity from reporting a selected component.
+        resolveIntent.putExtra(EDIT_SOURCE, EDIT_SOURCE_SHARESHEET);
+        final ResolveInfo ri = context.getPackageManager().resolveActivity(resolveIntent, 0);
+        if (ri == null || ri.activityInfo == null) {
+            return null;
+        }
+        return DisplayResolveInfo.newDisplayResolveInfo(
+                originalIntent, ri, context.getString(R.string.copy_image), "", resolveIntent);
     }
 
-    /**
-     * Copies the shared image to the clipboard. The bytes are copied into {@link
-     * ClipImageProvider} first because the sender's grant ends when the Sharesheet closes.
-     */
     private ActionRow.Action createCopyImageAction() {
-        final Uri src = mImageToCopy;
-        final String intentType = mImageToCopyType;
+        final TargetInfo target = mCopyImageTarget;
         return new ActionRow.Action(
                 mContext.getString(R.string.copy_image),
                 mContext.getDrawable(R.drawable.ic_file_copy),
-                () -> new Thread(() -> {
-                    ClipData clip = null;
-                    try {
-                        String mime = mContext.getContentResolver().getType(src);
-                        if (mime == null || !mime.startsWith("image/")) mime = intentType;
-                        if (mime == null || mime.endsWith("/*")) mime = "image/png";
-                        Uri copy = ClipImageProvider.copy(mContext, src, mime);
-                        clip = new ClipData(null, new String[] {mime}, new ClipData.Item(copy));
-                    } catch (Exception e) {
-                        Log.e(TAG, "Failed to copy image " + src, e);
+                () -> {
+                    mLog.logActionSelected(EventLog.SELECTION_TYPE_COPY);
+                    if (mShareResultSender != null) {
+                        mShareResultSender.onActionSelected(ShareAction.SYSTEM_COPY);
                     }
-                    final ClipData result = clip;
-                    mContext.getMainExecutor().execute(() -> {
-                        if (result == null) {
-                            Toast.makeText(mContext, R.string.copy_image_failed,
-                                    Toast.LENGTH_SHORT).show();
-                            return;
-                        }
-                        mClipboardManager.setPrimaryClipAsPackage(result, mReferrerPackageName);
-                        mLog.logActionSelected(EventLog.SELECTION_TYPE_COPY);
-                        if (mShareResultSender != null) {
-                            mShareResultSender.onActionSelected(ShareAction.SYSTEM_COPY);
-                        }
-                        Log.d(TAG, "finish due to copy image clicked");
-                        mFinishCallback.accept(Activity.RESULT_OK);
-                    });
-                }, "ChooserCopyImage").start());
+                    Log.d(TAG, "copy image clicked");
+                    mActivityStarter.safelyStartActivityAsLaunchingUser(target);
+                });
     }
 
     @Nullable

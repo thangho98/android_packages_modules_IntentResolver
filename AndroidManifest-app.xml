@@ -60,6 +60,14 @@
 
         </activity-alias>
 
+        <!-- Started by the Sharesheet "Copy image" action as the sharing app, so it receives that
+             app's URI grant. Exported without filters so it is never listed as a share target. -->
+        <activity android:name=".CopyImageActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Images copied from the Sharesheet; read access is granted through the clipboard. -->
         <provider android:name=".ClipImageProvider"
             android:authorities="com.android.intentresolver.clipimage"
