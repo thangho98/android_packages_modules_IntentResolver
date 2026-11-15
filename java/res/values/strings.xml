@@ -363,4 +363,7 @@
 
     <!-- The content description label for the exit button. [CHAR_LIMIT=NONE] -->
     <string name="exit_button_label">Dismiss</string>
+    <!-- Sharesheet action that puts the shared image on the clipboard. -->
+    <string name="copy_image">Copy image</string>
+    <string name="copy_image_failed">Couldn\'t copy image</string>
 </resources>

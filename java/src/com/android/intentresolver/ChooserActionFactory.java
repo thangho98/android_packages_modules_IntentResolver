@@ -34,6 +34,7 @@ import android.service.chooser.ChooserAction;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.View;
+import android.widget.Toast;
 
 import androidx.annotation.Nullable;
 
@@ -109,6 +110,11 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
     @Nullable private final ShareResultSender mShareResultSender;
     private final Consumer</* @Nullable */ Integer> mFinishCallback;
     private final EventLog mLog;
+    // Image shared with ACTION_SEND, offered as a "Copy image" action (null when not applicable).
+    @Nullable private Uri mImageToCopy;
+    @Nullable private String mImageToCopyType;
+    @Nullable private ClipboardManager mClipboardManager;
+    @Nullable private String mReferrerPackageName;
 
     /**
      * @param context
@@ -155,7 +161,10 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
                 log,
                 shareResultSender,
                 finishCallback);
-
+        mClipboardManager = clipboardManager;
+        mReferrerPackageName = referrerPackageName;
+        mImageToCopy = extractImageToCopy(targetIntent);
+        mImageToCopyType = targetIntent == null ? null : targetIntent.getType();
     }
 
     @VisibleForTesting
@@ -209,6 +218,9 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
     @Override
     public List<ActionRow.Action> createCustomActions() {
         List<ActionRow.Action> actions = new ArrayList<>();
+        if (mImageToCopy != null && mClipboardManager != null) {
+            actions.add(createCopyImageAction());
+        }
         for (int i = 0; i < mCustomActions.size(); i++) {
             final int position = i;
             ActionRow.Action actionRow = createCustomAction(
@@ -262,6 +274,62 @@ public final class ChooserActionFactory implements ChooserContentPreviewUi.Actio
             Log.d(TAG, "finish due to copy clicked");
             finishCallback.accept(Activity.RESULT_OK);
         };
+    }
+
+    @Nullable
+    private static Uri extractImageToCopy(Intent targetIntent) {
+        if (targetIntent == null || !Intent.ACTION_SEND.equals(targetIntent.getAction())) {
+            return null;
+        }
+        String type = targetIntent.getType();
+        if (type == null || !type.startsWith("image/")) {
+            return null;
+        }
+        try {
+            return targetIntent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed to read shared image", t);
+            return null;
+        }
+    }
+
+    /**
+     * Copies the shared image to the clipboard. The bytes are copied into {@link
+     * ClipImageProvider} first because the sender's grant ends when the Sharesheet closes.
+     */
+    private ActionRow.Action createCopyImageAction() {
+        final Uri src = mImageToCopy;
+        final String intentType = mImageToCopyType;
+        return new ActionRow.Action(
+                mContext.getString(R.string.copy_image),
+                mContext.getDrawable(R.drawable.ic_file_copy),
+                () -> new Thread(() -> {
+                    ClipData clip = null;
+                    try {
+                        String mime = mContext.getContentResolver().getType(src);
+                        if (mime == null || !mime.startsWith("image/")) mime = intentType;
+                        if (mime == null || mime.endsWith("/*")) mime = "image/png";
+                        Uri copy = ClipImageProvider.copy(mContext, src, mime);
+                        clip = new ClipData(null, new String[] {mime}, new ClipData.Item(copy));
+                    } catch (Exception e) {
+                        Log.e(TAG, "Failed to copy image " + src, e);
+                    }
+                    final ClipData result = clip;
+                    mContext.getMainExecutor().execute(() -> {
+                        if (result == null) {
+                            Toast.makeText(mContext, R.string.copy_image_failed,
+                                    Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        mClipboardManager.setPrimaryClipAsPackage(result, mReferrerPackageName);
+                        mLog.logActionSelected(EventLog.SELECTION_TYPE_COPY);
+                        if (mShareResultSender != null) {
+                            mShareResultSender.onActionSelected(ShareAction.SYSTEM_COPY);
+                        }
+                        Log.d(TAG, "finish due to copy image clicked");
+                        mFinishCallback.accept(Activity.RESULT_OK);
+                    });
+                }, "ChooserCopyImage").start());
     }
 
     @Nullable

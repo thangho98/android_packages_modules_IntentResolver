@@ -114,4 +114,7 @@
     <string name="copy_text" msgid="1341801611046464360">"Sao chép văn bản"</string>
     <string name="copy_link" msgid="3822142723771306592">"Sao chép đường liên kết"</string>
     <string name="exit_button_label" msgid="6396378400527479806">"Đóng"</string>
+    <!-- Sharesheet action that puts the shared image on the clipboard. -->
+    <string name="copy_image">Sao chép ảnh</string>
+    <string name="copy_image_failed">Không sao chép được ảnh</string>
 </resources>

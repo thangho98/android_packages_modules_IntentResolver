@@ -60,6 +60,12 @@
 
         </activity-alias>
 
+        <!-- Images copied from the Sharesheet; read access is granted through the clipboard. -->
+        <provider android:name=".ClipImageProvider"
+            android:authorities="com.android.intentresolver.clipimage"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <provider android:name="androidx.startup.InitializationProvider"
                 android:authorities="${applicationId}.androidx-startup"
                 tools:replace="android:authorities"
